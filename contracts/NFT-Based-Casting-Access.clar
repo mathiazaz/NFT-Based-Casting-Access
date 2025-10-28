@@ -36,6 +36,19 @@
     verification-type: (string-ascii 50)
 })
 
+(define-map talent-ratings {role-id: uint, talent-id: uint} {
+    rating: uint,
+    rated-by: principal,
+    rated-at: uint,
+    comment: (string-ascii 200)
+})
+
+(define-map talent-reputation uint {
+    total-ratings: uint,
+    rating-sum: uint,
+    completed-roles: uint
+})
+
 (define-constant ERR-NOT-AUTHORIZED (err u1001))
 (define-constant ERR-TALENT-NOT-FOUND (err u1002))
 (define-constant ERR-ROLE-NOT-FOUND (err u1003))
@@ -46,6 +59,9 @@
 (define-constant ERR-DEADLINE-PASSED (err u1008))
 (define-constant ERR-NFT-NOT-OWNED (err u1009))
 (define-constant ERR-ALREADY-VERIFIED (err u1010))
+(define-constant ERR-ALREADY-RATED (err u1011))
+(define-constant ERR-INVALID-RATING (err u1012))
+(define-constant ERR-NOT-ACCEPTED (err u1013))
 
 (define-public (mint-talent-nft (name (string-ascii 50)) (experience-years uint))
     (let ((talent-id (var-get next-talent-id)))
@@ -263,5 +279,52 @@
             (ok true)
         )
         error (err (unwrap-err-panic previous-result))
+    )
+)
+
+(define-public (rate-talent (role-id uint) (talent-id uint) (rating uint) (comment (string-ascii 200)))
+    (let (
+        (role (unwrap! (map-get? casting-roles role-id) ERR-ROLE-NOT-FOUND))
+        (application-key {role-id: role-id, talent-id: talent-id})
+        (application (unwrap! (map-get? role-applications application-key) ERR-TALENT-NOT-FOUND))
+        (current-reputation (default-to {total-ratings: u0, rating-sum: u0, completed-roles: u0} (map-get? talent-reputation talent-id)))
+    )
+        (asserts! (is-eq tx-sender (get creator role)) ERR-NOT-AUTHORIZED)
+        (asserts! (is-eq (get status application) "accepted") ERR-NOT-ACCEPTED)
+        (asserts! (and (>= rating u1) (<= rating u5)) ERR-INVALID-RATING)
+        (asserts! (is-none (map-get? talent-ratings application-key)) ERR-ALREADY-RATED)
+        
+        (map-set talent-ratings application-key {
+            rating: rating,
+            rated-by: tx-sender,
+            rated-at: stacks-block-height,
+            comment: comment
+        })
+        
+        (map-set talent-reputation talent-id {
+            total-ratings: (+ (get total-ratings current-reputation) u1),
+            rating-sum: (+ (get rating-sum current-reputation) rating),
+            completed-roles: (+ (get completed-roles current-reputation) u1)
+        })
+        
+        (ok true)
+    )
+)
+
+(define-read-only (get-talent-rating (role-id uint) (talent-id uint))
+    (map-get? talent-ratings {role-id: role-id, talent-id: talent-id})
+)
+
+(define-read-only (get-talent-reputation (talent-id uint))
+    (map-get? talent-reputation talent-id)
+)
+
+(define-read-only (get-talent-average-rating (talent-id uint))
+    (match (map-get? talent-reputation talent-id)
+        reputation (if (> (get total-ratings reputation) u0)
+            (ok (/ (get rating-sum reputation) (get total-ratings reputation)))
+            (ok u0)
+        )
+        (ok u0)
     )
 )
